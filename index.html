@@ -230,6 +230,15 @@ input{-webkit-user-select:text;user-select:text;cursor:text}
 .cal td.now b{background:#121418;color:#f3f1ec}
 .air,.clock,.date,.sw,.nums{-webkit-flex:none;flex:none}
 .blocks .old.prio strong{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* четыре кнопки блоков и компактные блоки приоритета */
+.swb{font-size:13px;padding:10px 0;white-space:nowrap}
+.swb b{margin-left:3px;font-size:12px}
+.blocks .old{margin-top:7px;padding:8px 12px 9px;border-radius:12px;border-left-width:3px}
+.blocks .old small{font-size:10.5px;letter-spacing:1px;white-space:nowrap;overflow:hidden}
+.blocks .old small u{float:right;text-decoration:none;font-size:13px;letter-spacing:0;text-transform:none;color:#f3f1ec;font-weight:600;margin-top:-2px}
+.blocks .old p{font-size:14.5px;line-height:1.25;max-height:36px;-webkit-line-clamp:2;margin-top:4px}
+.blocks .old.none{border-left-color:#3a3f4a;opacity:.75}
+.blocks .old:not(.prio) small u{color:var(--heat)}
 </style></head><body>
 <div id="app"></div>
 <div id="toast"><span id="toastmsg"></span><b id="undo">Вернуть</b></div>
@@ -250,6 +259,7 @@ var CFG={
   typeLabels:['ожидание','встреча','расчет','письмо','звонок','вендор'],
   inboxProject:'Распределить',
   workProjects:['Пайплайн','Распределить'],
+  repairProjects:['Ремонт'],   /* проекты блока «Ремонт» */
   hideProjects:['Тест младшего'],
   startMode:'work',
   /* воздух: точка, для которой спрашиваем качество воздуха (центр города, не точный адрес) */
@@ -262,7 +272,7 @@ var AIR=null;
 var MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 var WEEKDAYS=['понедельник','вторник','среда','четверг','пятница','суббота','воскресенье'];
 var TOKEN_KEY='todoist_token';
-var BUILD='ce32c4366f';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
+var BUILD='258c351884';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
 var newBuild=false;
 
 /* ============================ СОСТОЯНИЕ ============================ */
@@ -439,10 +449,11 @@ function todayNum(){var d=new Date();return Math.round(Date.UTC(d.getFullYear(),
 function dateText(o){return o.d+' '+MONTHS[o.m-1];}
 
 function buildView(){
-  var today=todayNum(), proj={}, sect={}, i, j, rows=[], workIds={}, stageOrder=[];
+  var today=todayNum(), proj={}, sect={}, i, j, rows=[], workIds={}, kindOf={}, stageOrder=[];
   for(i=0;i<S.projects.length;i++){
     proj[String(S.projects[i].id)]=S.projects[i].name||'';
     if(inList(CFG.workProjects,S.projects[i].name)){workIds[String(S.projects[i].id)]=true;}
+    kindOf[String(S.projects[i].id)]=inList(CFG.workProjects,S.projects[i].name)?'work':(inList(CFG.repairProjects,S.projects[i].name)?'repair':'family');
   }
   for(i=0;i<S.sections.length;i++){sect[String(S.sections[i].id)]=S.sections[i].name||''; stageOrder.push(S.sections[i].name||'');}
 
@@ -468,7 +479,7 @@ function buildView(){
       i:rows.length, id:String(t.id), title:title,
       client:client.replace(/^\s+|\s+$/g,''), action:action.replace(/^\s+|\s+$/g,''),
       people:people, prio:5-(parseInt(t.priority,10)||1), project:pname,
-      work:inList(CFG.workProjects,pname), hidden:inList(CFG.hideProjects,pname), desc:t.description||'',
+      work:inList(CFG.workProjects,pname), kind:(inList(CFG.workProjects,pname)?'work':(inList(CFG.repairProjects,pname)?'repair':'family')), hidden:inList(CFG.hideProjects,pname), desc:t.description||'',
       section:sect[String(t.section_id)]||'', labels:labels, due:due, deadline:deadline,
       late:due?today-due.n:null, waiting:waiting
     });
@@ -505,7 +516,7 @@ function buildView(){
         note:'Всё из проекта «Распределить»: ещё не разложено по этапам.',
         rows:pick(part,function(r){return r.project===CFG.inboxProject;})});
     }else{
-      pages.push({name:'Без срока',empty:'У всего есть срок',
+      pages.push({name:'Без срока',empty:kind==='repair'?'Задач без срока нет':'У всего есть срок',
         note:'Дела без даты. Не горят, но и сами не сделаются.',
         rows:pick(part,function(r){return !r.due;}).sort(function(a,b){return a.prio-b.prio||a.i-b.i;})});
     }
@@ -536,7 +547,7 @@ function buildView(){
     var nDone=null, doneList=[];
     if(S.done){
       for(k=0;k<S.done.length;k++){
-        if(isAll||(!!workIds[String(S.done[k].project_id)])===isWork){doneList.push(S.done[k].content||'');}
+        if(isAll||(kindOf[String(S.done[k].project_id)]||'family')===kind){doneList.push(S.done[k].content||'');}
       }
       nDone=doneList.length;
     }
@@ -557,12 +568,15 @@ function buildView(){
     }
     var oldest=null;
     for(k=0;k<overdue.length;k++){if(!oldest||overdue[k].late>oldest.late){oldest=overdue[k];}}
-    var top=overdue.length?overdue[0]:(todays.length?todays.slice().sort(order)[0]:null);
+    /* приоритет: сначала то, где ход за тобой (просрочка, потом сегодня), и только потом то, где ждём других */
+    var tds=todays.slice().sort(order), free=function(r){return !r.waiting;};
+    var top=pick(overdue,free)[0]||pick(tds,free)[0]||overdue[0]||tds[0]||null;
     return {pages:pages,oldest:oldest,top:top,nToday:todays.length,nLate:overdue.length,nMine:mine.length,
             doneToday:nDone,doneList:doneList,todays:todays,overdue:overdue,groups:groups,all:part};
   }
   return {work:view(pick(rows,function(r){return r.work&&!r.hidden;}),'work'),
-          family:view(pick(rows,function(r){return !r.work&&!r.hidden;}),'family'),
+          family:view(pick(rows,function(r){return r.kind==='family'&&!r.hidden;}),'family'),
+          repair:view(pick(rows,function(r){return r.kind==='repair'&&!r.hidden;}),'repair'),
           all:view(rows,'all')};
 }
 
@@ -690,12 +704,12 @@ var STATIC_CARDS=
   '<div class="kv"><span>Что сделать</span><b>Часть названия после тире.</b></div>'+
   '<div class="kv"><span>Срок</span><b>Сколько дней задача висит после своей даты. До 7 дней янтарная, дальше коралловая.</b></div>'+
   '<div class="kv"><span>Красная черта</span><b>Высший приоритет, P1.</b></div></div>'+
-  '<div class="card" id="c-prio-none"><h2>Приоритет</h2><p class="dim">Здесь показывается самая важная задача блока: сначала из просроченных, а если их нет, из задач на сегодня. Важность считается так: крайний срок, потом приоритет P1–P4, потом самая старая дата.</p></div>'+
+  '<div class="card" id="c-prio-none"><h2>Приоритет</h2><p class="dim">Три строки «Приоритет» показывают самую важную задачу по работе, семье и ремонту: сначала из просроченных, а если их нет, из задач на сегодня. «Чисто» значит, что нет ни тех, ни других. Важность считается так: крайний срок, потом приоритет P1–P4, потом самая старая дата.</p></div>'+
   '<div class="card" id="c-howto"><h2>Как пользоваться</h2>'+
   '<div class="kv"><span>Нажать</span><b>Открыть подробности. Нажимается всё: строки, цифры, часы, заголовки, пустое место.</b></div>'+
   '<div class="kv"><span>Зажать строку</span><b>Закрыть задачу в Todoist. Потом 7 секунд можно вернуть.</b></div>'+
   '<div class="kv"><span>Удалить</span><b>Открой задачу, внизу кнопка «Удалить задачу», нажать два раза. Вернуть удалённое нельзя.</b></div>'+
-  '<div class="kv"><span>Работа / Семья / Все</span><b>Переключает блок. «Все» показывает все открытые задачи Todoist по всем проектам. Экран помнит выбор.</b></div>'+
+  '<div class="kv"><span>Работа / Семья / Ремонт / Все</span><b>Переключает блок. «Ремонт» берёт задачи из проекта «Ремонт» в Todoist. «Все» показывает все открытые задачи Todoist по всем проектам. Экран помнит выбор.</b></div>'+
   '<div class="kv"><span>Вкладки внизу</span><b>После нажатия минуту стоят на месте, потом экран возвращается на «Мой ход».</b></div>'+
   '<div class="kv"><span>Токен</span><b>Хранится только на этом устройстве, в памяти браузера. На сайте его нет.</b></div>'+
   '<div class="btn2" data-action="logout">Стереть токен с этого устройства</div></div>';
@@ -715,7 +729,7 @@ function summaryCard(key,title,v){
 function heatColor(n){return n===0?'#5fd08a':(n<=7?'#ffb454':'#ff6b5e');}
 
 function fragment(){
-  var views=buildView(), now=new Date(), modes=[['work','Работа'],['family','Семья'],['all','Все']];
+  var views=buildView(), now=new Date(), modes=[['work','Работа'],['family','Семья'],['repair','Ремонт'],['all','Все']];
   var side='<div class="side"><div class="clock" id="clock" data-card="clock"></div>'+
     '<div class="date" data-card="clock"><b>'+WEEKDAYS[(now.getDay()+6)%7]+'</b>'+now.getDate()+' '+MONTHS[now.getMonth()]+'</div>'+airLine()+'<div class="sw">';
   var mains='', cards=clockCard(now,views.all.all)+airCard()+STATIC_CARDS, seen={}, a, i, k;
@@ -723,6 +737,16 @@ function fragment(){
     side+='<div class="swb" data-mode="'+modes[a][0]+'">'+modes[a][1]+'<b>'+(modes[a][0]==='all'?views.all.all.length:views[modes[a][0]].nMine)+'</b></div>';
   }
   side+='</div>';
+  var prioHtml='', pk, tp;
+  for(a=0;a<3;a++){
+    pk=modes[a][0]; tp=views[pk].top;
+    if(tp){
+      prioHtml+='<div class="old prio" style="border-left-color:'+(tp.late>7?'#ff6b5e':(tp.late>0?'#ffb454':'#5fd08a'))+'" data-card="t'+esc(tp.id)+'"><small>Приоритет · '+modes[a][1].toLowerCase()+
+        '<u>P'+tp.prio+' · '+(tp.late>0?(tp.late+' дн.'):'сегодня')+'</u></small><p>'+esc(tp.title)+'</p></div>';
+    }else{
+      prioHtml+='<div class="old prio none" data-card="prio-none"><small>Приоритет · '+modes[a][1].toLowerCase()+'<u>чисто</u></small></div>';
+    }
+  }
   for(a=0;a<modes.length;a++){
     var key=modes[a][0], title=modes[a][1], v=views[key], heat=heatColor(v.nLate);
     side+='<div class="stats" data-mode="'+key+'" style="--heat:'+heat+'"><div class="nums">'+
@@ -732,16 +756,9 @@ function fragment(){
       side+='<div class="num" data-card="n-'+key+'-done"><i>'+v.doneToday+'</i><span>сделано сегодня</span></div>';
     }
     side+='</div>';
-    side+='<div class="blocks">';
-    if(v.top){
-      side+='<div class="old prio" data-card="t'+esc(v.top.id)+'"><small>Приоритет</small><strong>P'+v.top.prio+' · '+
-        (v.top.late>0?('просрочено '+v.top.late+' дн.'):'на сегодня')+'</strong><p>'+esc(v.top.title)+'</p></div>';
-    }else{
-      side+='<div class="old prio" data-card="prio-none"><small>Приоритет</small><strong>чисто</strong><p>Нет просроченных и нет задач на сегодня</p></div>';
-    }
+    side+='<div class="blocks">'+prioHtml;
     if(v.oldest){
-      side+='<div class="old" data-card="t'+esc(v.oldest.id)+'"><small>Долгожитель</small><strong>'+
-        daysText(v.oldest.late)+'</strong><p>'+esc(v.oldest.title)+'</p></div>';
+      side+='<div class="old" data-card="t'+esc(v.oldest.id)+'"><small>Долгожитель<u>'+daysText(v.oldest.late)+'</u></small><p>'+esc(v.oldest.title)+'</p></div>';
     }
     side+='</div>';
     side+='</div>';
