@@ -194,6 +194,42 @@ input{-webkit-user-select:text;user-select:text;cursor:text}
 .btn2.sure{background:#5a1f1f;color:#fff;border-color:#ff6b5e;font-weight:600}
 #toast.plain #undo{display:none}
 .note{right:14px;top:10px;font-size:14px;color:#1b1400;background:#ffb454;padding:6px 12px;border-radius:8px;font-weight:600;text-shadow:none;z-index:5}
+/* воздух, приоритет, календарь с задачами */
+.air{margin-top:8px;font-size:16px;color:#9a9ea8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.air i{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:8px;vertical-align:1px}
+.air b{font-weight:600;margin:0 3px}
+.sw{margin-top:16px}
+.blocks{margin-top:auto}
+.blocks .old{margin-top:10px;padding:11px 16px}
+.old.prio{border-left-color:#f3f1ec}
+.old.prio strong{color:#f3f1ec;font-size:19px;font-weight:500;margin:5px 0 3px}
+.blocks .old strong{font-size:24px}
+.blocks .old.prio strong{font-size:19px}
+.blocks .old p{max-height:42px;-webkit-line-clamp:2}
+@media (orientation:landscape){
+  .nums{margin-top:14px;display:-webkit-flex;display:flex;border-top:1px solid rgba(255,255,255,.11);
+    border-bottom:1px solid rgba(255,255,255,.11)}
+  .num{-webkit-flex:1;flex:1;display:block;border-top:0;padding:9px 0 10px;min-width:0}
+  .num i{display:block;width:auto;font-size:38px;line-height:1.05}
+  .num span{display:block;font-size:12px;line-height:1.2;margin-top:2px}
+}
+.cal{table-layout:fixed;margin-top:6px;margin-bottom:8px;text-align:left;font-size:14px}
+.cal th{text-align:left;padding:6px}
+.cal td{padding:5px 6px;height:58px;vertical-align:top;border:1px solid rgba(255,255,255,.08);color:#9a9ea8;overflow:hidden}
+.cal td em{font-style:normal;font-size:14px}
+.cal td.we{color:#6d717b}
+.cal td.past{color:#6d717b}
+.cal td.has{background:rgba(255,255,255,.05);color:#f3f1ec}
+.cal td b{float:right;font-size:12px;font-weight:600;min-width:20px;text-align:center;border-radius:9px;
+  background:#3a3f4a;color:#f3f1ec;padding:1px 0}
+.cal td.past b{background:#ff6b5e;color:#16100f}
+.cal td span{display:block;clear:both;font-size:11px;line-height:1.35;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;color:#cfccc5}
+.cal td.now{background:#f3f1ec;color:#121418;border-radius:0;font-weight:600}
+.cal td.now span{color:#121418;font-weight:400}
+.cal td.now b{background:#121418;color:#f3f1ec}
+.air,.clock,.date,.sw,.nums{-webkit-flex:none;flex:none}
+.blocks .old.prio strong{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style></head><body>
 <div id="app"></div>
 <div id="toast"><span id="toastmsg"></span><b id="undo">Вернуть</b></div>
@@ -215,12 +251,18 @@ var CFG={
   inboxProject:'Распределить',
   workProjects:['Пайплайн','Распределить'],
   hideProjects:['Тест младшего'],
-  startMode:'work'
+  startMode:'work',
+  /* воздух: точка, для которой спрашиваем качество воздуха (центр города, не точный адрес) */
+  airName:'Алматы', airLat:43.24, airLon:76.89,
+  airEvery:1800          /* как часто обновлять воздух, сек */
 };
+var AIR_API='https://air-quality-api.open-meteo.com/v1/air-quality';
+var MON=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
+var AIR=null;
 var MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 var WEEKDAYS=['понедельник','вторник','среда','четверг','пятница','суббота','воскресенье'];
 var TOKEN_KEY='todoist_token';
-var BUILD='5af6f43c21';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
+var BUILD='ce32c4366f';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
 var newBuild=false;
 
 /* ============================ СОСТОЯНИЕ ============================ */
@@ -289,6 +331,52 @@ function getAll(path,params,cb){
     });
   }
   next(null);
+}
+/* Воздух берём у Open-Meteo. Это отдельный запрос: токен Todoist туда НЕ отправляется. */
+function loadAir(){
+  var x=new XMLHttpRequest();
+  try{
+    x.open('GET',AIR_API+'?latitude='+CFG.airLat+'&longitude='+CFG.airLon+'&current=us_aqi,pm2_5,pm10&timezone=auto',true);
+    x.timeout=CFG.netTimeout;
+    x.onload=function(){
+      if(x.status!==200){return;}
+      var d=null; try{d=JSON.parse(x.responseText);}catch(e){d=null;}
+      if(!d||!d.current||typeof d.current.us_aqi!=='number'){return;}
+      AIR={aqi:Math.round(d.current.us_aqi),pm25:d.current.pm2_5,pm10:d.current.pm10,at:Date.now()};
+      lsSet('air',JSON.stringify(AIR));
+      render();
+    };
+    x.send(null);
+  }catch(e){}
+}
+function airFresh(){return !!(AIR&&typeof AIR.aqi==='number'&&Date.now()-AIR.at<3*3600000);}
+function airLevel(n){
+  if(n<=50){return ['хороший','#5fd08a'];}
+  if(n<=100){return ['умеренный','#e8d44d'];}
+  if(n<=150){return ['вредно для чувствительных','#ffb454'];}
+  if(n<=200){return ['вредный','#ff6b5e'];}
+  if(n<=300){return ['очень вредный','#c77dff'];}
+  return ['опасный','#b0413e'];
+}
+function airLine(){
+  if(!airFresh()){return '<div class="air" data-card="air"><i style="background:#6d717b"></i>Воздух: нет данных</div>';}
+  var l=airLevel(AIR.aqi);
+  return '<div class="air" data-card="air"><i style="background:'+l[1]+'"></i>Воздух <b style="color:'+l[1]+'">'+AIR.aqi+'</b> '+l[0]+'</div>';
+}
+function airCard(){
+  var out='<div class="card" id="c-air"><small>Качество воздуха</small><h2>'+esc(CFG.airName)+'</h2>', l, t;
+  if(airFresh()){
+    l=airLevel(AIR.aqi); t=new Date(AIR.at);
+    out+='<div class="kv"><span>Индекс AQI</span><b style="color:'+l[1]+'">'+AIR.aqi+', '+l[0]+'</b></div>';
+    if(typeof AIR.pm25==='number'){out+='<div class="kv"><span>PM2.5</span><b>'+Math.round(AIR.pm25)+' мкг/м³ (мелкая пыль и дым)</b></div>';}
+    if(typeof AIR.pm10==='number'){out+='<div class="kv"><span>PM10</span><b>'+Math.round(AIR.pm10)+' мкг/м³ (крупная пыль)</b></div>';}
+    out+='<div class="kv"><span>Получено</span><b>'+pad(t.getHours())+':'+pad(t.getMinutes())+'</b></div>';
+  }else{
+    out+='<div class="li dim">Данных пока нет. Пробую снова каждые '+Math.round(CFG.airEvery/60)+' минут.</div>';
+  }
+  out+='<div class="kv"><span>Шкала</span><b>до 50 хороший · до 100 умеренный · до 150 вредно для чувствительных · до 200 вредный · до 300 очень вредный · выше опасный</b></div>'+
+    '<div class="kv"><span>Откуда</span><b>Open-Meteo, расчётная модель CAMS для центра города. Это не датчик на твоей улице: у дороги или в смог цифра на месте может быть выше.</b></div>';
+  return out+'</div>';
 }
 function isoNoMs(d){return d.toISOString().replace(/\.\d+Z$/,'Z');}
 function refresh(){
@@ -469,7 +557,8 @@ function buildView(){
     }
     var oldest=null;
     for(k=0;k<overdue.length;k++){if(!oldest||overdue[k].late>oldest.late){oldest=overdue[k];}}
-    return {pages:pages,oldest:oldest,nToday:todays.length,nLate:overdue.length,nMine:mine.length,
+    var top=overdue.length?overdue[0]:(todays.length?todays.slice().sort(order)[0]:null);
+    return {pages:pages,oldest:oldest,top:top,nToday:todays.length,nLate:overdue.length,nMine:mine.length,
             doneToday:nDone,doneList:doneList,todays:todays,overdue:overdue,groups:groups,all:part};
   }
   return {work:view(pick(rows,function(r){return r.work&&!r.hidden;}),'work'),
@@ -532,7 +621,7 @@ function listCard(cid,title,note,rows,empty){
   }
   return out+'</div>';
 }
-function clockCard(now){
+function clockCard(now,rows){
   var y=now.getFullYear(), m=now.getMonth(), d=now.getDate();
   var leap=(y%4===0&&y%100!==0)||y%400===0, yearDays=leap?366:365;
   var doy=Math.round((Date.UTC(y,m,d)-Date.UTC(y,0,1))/86400000)+1;
@@ -540,26 +629,60 @@ function clockCard(now){
   /* номер недели по ISO: неделя с первым четвергом года считается первой */
   var wd=(now.getDay()+6)%7, thu=new Date(y,m,d-wd+3), y1=new Date(thu.getFullYear(),0,4);
   var week=1+Math.round(((thu.getTime()-y1.getTime())/86400000-3+((y1.getDay()+6)%7))/7);
-  var wname=WEEKDAYS[wd], i, out;
+  var wname=WEEKDAYS[wd], i, k, out, extra='';
+  /* календарь: 4 недели назад и 6 вперёд, в клетках задачи по их датам */
+  var today=todayNum(), start=today-wd-28, end=start+11*7-1, byDay={}, noDue=[], before=[], after=[], n, dt, list, cls;
+  function byPrio(p,q){return p.prio-q.prio||p.i-q.i;}
+  function byDue(p,q){return p.due.n-q.due.n||p.prio-q.prio;}
+  for(k=0;k<rows.length;k++){
+    if(!rows[k].due){noDue.push(rows[k]);}
+    else if(rows[k].due.n<start){before.push(rows[k]);}
+    else if(rows[k].due.n>end){after.push(rows[k]);}
+    else{if(!byDay[rows[k].due.n]){byDay[rows[k].due.n]=[];} byDay[rows[k].due.n].push(rows[k]);}
+  }
   out='<div class="card" id="c-clock"><div id="bigclock"></div>'+
     '<h2>'+wname.charAt(0).toUpperCase()+wname.substr(1)+', '+d+' '+MONTHS[m]+' '+y+'</h2>'+
-    '<div class="kv"><span>Неделя года</span><b>'+week+'</b></div>'+
-    '<div class="kv"><span>День года</span><b>'+doy+' из '+yearDays+'</b></div>'+
-    '<div class="kv"><span>До Нового года</span><b>'+daysText(toNy)+'</b></div>'+
+    '<p class="dim">Все задачи Todoist по датам. Нажми на день, чтобы увидеть его задачи.</p>'+
     '<table class="cal"><tr>';
   var hd=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   for(i=0;i<7;i++){out+='<th>'+hd[i]+'</th>';}
   out+='</tr>';
-  var first=(new Date(y,m,1).getDay()+6)%7, last=new Date(y,m+1,0).getDate(), cell=1-first;
-  while(cell<=last){
-    out+='<tr>';
-    for(i=0;i<7;i++,cell++){
-      var cls=(cell===d)?'now':(i>4?'we':'');
-      out+='<td class="'+cls+'">'+((cell>=1&&cell<=last)?cell:'')+'</td>';
+  for(n=start;n<=end;n++){
+    i=(n-start)%7; if(i===0){out+='<tr>';}
+    dt=new Date(n*86400000); list=byDay[n];
+    cls=(n===today?'now':(n<today?'past':''))+(i>4?' we':'')+(list?' has':'');
+    out+='<td class="'+cls+'"'+(list?' data-card="d-'+n+'"':'')+'><em>'+dt.getUTCDate()+
+      ((dt.getUTCDate()===1||n===start)?' '+MON[dt.getUTCMonth()]:'')+'</em>';
+    if(list){
+      list.sort(byPrio);
+      out+='<b>'+list.length+'</b>';
+      for(k=0;k<list.length&&k<2;k++){out+='<span>'+esc(list[k].client)+'</span>';}
+      extra+=listCard('d-'+n,dt.getUTCDate()+' '+MONTHS[dt.getUTCMonth()]+', '+WEEKDAYS[i]+': '+list.length,
+        n<today?'Срок прошёл, задачи открыты.':(n===today?'Задачи на сегодня.':'Задачи с этой датой.'),list,'');
     }
-    out+='</tr>';
+    out+='</td>';
+    if(i===6){out+='</tr>';}
   }
-  return out+'</table></div>';
+  out+='</table>';
+  if(before.length){
+    before.sort(byDue);
+    out+='<div class="li" data-card="cal-before"><b>Ещё раньше</b><span>просрочено больше 4 недель</span><i>'+before.length+'</i></div>';
+    extra+=listCard('cal-before','Старше календаря: '+before.length,'Дата раньше первой недели календаря.',before,'');
+  }
+  if(after.length){
+    after.sort(byDue);
+    out+='<div class="li" data-card="cal-after"><b>Позже</b><span>дальше 6 недель вперёд</span><i>'+after.length+'</i></div>';
+    extra+=listCard('cal-after','Позже календаря: '+after.length,'Дата дальше последней недели календаря.',after,'');
+  }
+  if(noDue.length){
+    noDue.sort(byPrio);
+    out+='<div class="li" data-card="cal-nodue"><b>Без срока</b><span>в календарь не попадают</span><i>'+noDue.length+'</i></div>';
+    extra+=listCard('cal-nodue','Без срока: '+noDue.length,'У этих задач нет даты.',noDue,'');
+  }
+  out+='<div class="kv"><span>Неделя года</span><b>'+week+'</b></div>'+
+    '<div class="kv"><span>День года</span><b>'+doy+' из '+yearDays+'</b></div>'+
+    '<div class="kv"><span>До Нового года</span><b>'+daysText(toNy)+'</b></div>';
+  return out+'</div>'+extra;
 }
 var STATIC_CARDS=
   '<div class="card" id="c-legend"><h2>Как читать табло</h2>'+
@@ -567,6 +690,7 @@ var STATIC_CARDS=
   '<div class="kv"><span>Что сделать</span><b>Часть названия после тире.</b></div>'+
   '<div class="kv"><span>Срок</span><b>Сколько дней задача висит после своей даты. До 7 дней янтарная, дальше коралловая.</b></div>'+
   '<div class="kv"><span>Красная черта</span><b>Высший приоритет, P1.</b></div></div>'+
+  '<div class="card" id="c-prio-none"><h2>Приоритет</h2><p class="dim">Здесь показывается самая важная задача блока: сначала из просроченных, а если их нет, из задач на сегодня. Важность считается так: крайний срок, потом приоритет P1–P4, потом самая старая дата.</p></div>'+
   '<div class="card" id="c-howto"><h2>Как пользоваться</h2>'+
   '<div class="kv"><span>Нажать</span><b>Открыть подробности. Нажимается всё: строки, цифры, часы, заголовки, пустое место.</b></div>'+
   '<div class="kv"><span>Зажать строку</span><b>Закрыть задачу в Todoist. Потом 7 секунд можно вернуть.</b></div>'+
@@ -593,8 +717,8 @@ function heatColor(n){return n===0?'#5fd08a':(n<=7?'#ffb454':'#ff6b5e');}
 function fragment(){
   var views=buildView(), now=new Date(), modes=[['work','Работа'],['family','Семья'],['all','Все']];
   var side='<div class="side"><div class="clock" id="clock" data-card="clock"></div>'+
-    '<div class="date" data-card="clock"><b>'+WEEKDAYS[(now.getDay()+6)%7]+'</b>'+now.getDate()+' '+MONTHS[now.getMonth()]+'</div><div class="sw">';
-  var mains='', cards=clockCard(now)+STATIC_CARDS, seen={}, a, i, k;
+    '<div class="date" data-card="clock"><b>'+WEEKDAYS[(now.getDay()+6)%7]+'</b>'+now.getDate()+' '+MONTHS[now.getMonth()]+'</div>'+airLine()+'<div class="sw">';
+  var mains='', cards=clockCard(now,views.all.all)+airCard()+STATIC_CARDS, seen={}, a, i, k;
   for(a=0;a<modes.length;a++){
     side+='<div class="swb" data-mode="'+modes[a][0]+'">'+modes[a][1]+'<b>'+(modes[a][0]==='all'?views.all.all.length:views[modes[a][0]].nMine)+'</b></div>';
   }
@@ -608,10 +732,18 @@ function fragment(){
       side+='<div class="num" data-card="n-'+key+'-done"><i>'+v.doneToday+'</i><span>сделано сегодня</span></div>';
     }
     side+='</div>';
+    side+='<div class="blocks">';
+    if(v.top){
+      side+='<div class="old prio" data-card="t'+esc(v.top.id)+'"><small>Приоритет</small><strong>P'+v.top.prio+' · '+
+        (v.top.late>0?('просрочено '+v.top.late+' дн.'):'на сегодня')+'</strong><p>'+esc(v.top.title)+'</p></div>';
+    }else{
+      side+='<div class="old prio" data-card="prio-none"><small>Приоритет</small><strong>чисто</strong><p>Нет просроченных и нет задач на сегодня</p></div>';
+    }
     if(v.oldest){
       side+='<div class="old" data-card="t'+esc(v.oldest.id)+'"><small>Долгожитель</small><strong>'+
         daysText(v.oldest.late)+'</strong><p>'+esc(v.oldest.title)+'</p></div>';
     }
+    side+='</div>';
     side+='</div>';
     var pages='', tabs='';
     for(i=0;i<v.pages.length;i++){
@@ -925,9 +1057,11 @@ setInterval(function(){
   if(idx!==0){show(0);}
 },1000);
 setInterval(checkVersion,300000);
+try{AIR=JSON.parse(lsGet('air')||'null');}catch(e){AIR=null;}
+loadAir(); setInterval(loadAir,CFG.airEvery*1000);
 setTimeout(checkVersion,20000);
 /* вернулись в приложение или разбудили экран: сразу свежие задачи */
-function wake(){if(document.hidden){return;} refresh(); render(); checkVersion();}
+function wake(){if(document.hidden){return;} refresh(); render(); checkVersion(); if(!airFresh()||Date.now()-AIR.at>CFG.airEvery*1000){loadAir();}}
 document.addEventListener('visibilitychange',wake,false);
 window.addEventListener('pageshow',wake,false);
 })();
