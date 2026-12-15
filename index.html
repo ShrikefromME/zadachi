@@ -193,6 +193,7 @@ input{-webkit-user-select:text;user-select:text;cursor:text}
 .btn2.del{margin-top:10px}
 .btn2.sure{background:#5a1f1f;color:#fff;border-color:#ff6b5e;font-weight:600}
 #toast.plain #undo{display:none}
+.note{right:14px;top:10px;font-size:14px;color:#1b1400;background:#ffb454;padding:6px 12px;border-radius:8px;font-weight:600;text-shadow:none;z-index:5}
 </style></head><body>
 <div id="app"></div>
 <div id="toast"><span id="toastmsg"></span><b id="undo">Вернуть</b></div>
@@ -219,9 +220,11 @@ var CFG={
 var MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 var WEEKDAYS=['понедельник','вторник','среда','четверг','пятница','суббота','воскресенье'];
 var TOKEN_KEY='todoist_token';
+var BUILD='5af6f43c21';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
+var newBuild=false;
 
 /* ============================ СОСТОЯНИЕ ============================ */
-var S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,closed:{},gone:{}};
+var S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,busyAt:0,closed:{},gone:{}};
 var hold=0, idx=0, timer=null, row=null, toastT=null, lastId=null, lastHtml=null, skip=false, lastTouch=0, t0=null;
 var mode=CFG.startMode, startedAt=Date.now();
 
@@ -262,6 +265,8 @@ function api(method,path,params,cb){
       }else{end('http_'+x.status);}
     };
     x.onerror=function(){end('net');};
+    x.onabort=function(){end('net');};
+    setTimeout(function(){end('net');},CFG.netTimeout+3000);
     x.ontimeout=function(){end('net');};
     x.send(null);
   }catch(e){end('net');}
@@ -287,8 +292,9 @@ function getAll(path,params,cb){
 }
 function isoNoMs(d){return d.toISOString().replace(/\.\d+Z$/,'Z');}
 function refresh(){
-  if(S.busy||!S.token){return;}
-  S.busy=true;
+  if(!S.token){return;}
+  if(S.busy&&Date.now()-S.busyAt<45000){return;}   /* зависшую загрузку через 45 сек считаем сорванной */
+  S.busy=true; S.busyAt=Date.now();
   function fail(e){S.busy=false;S.error=e;render();}
   function loadDone(cb){
     var d=new Date(), a=new Date(d.getFullYear(),d.getMonth(),d.getDate()), b=new Date(a.getTime()+86400000);
@@ -643,9 +649,9 @@ function fragment(){
   }
   side+='</div>';
   var note='';
-  if(S.error&&Date.now()-S.fetched>CFG.refresh*3000){
+  if(stale()){
     var f=new Date(S.fetched);
-    note='<div class="note">нет связи, данные от '+pad(f.getHours())+':'+pad(f.getMinutes())+'</div>';
+    note='<div class="note">нет связи с Todoist, данные от '+pad(f.getHours())+':'+pad(f.getMinutes())+'</div>';
   }
   return '<div class="wrap">'+side+mains+note+'</div><div id="cards">'+cards+'</div>';
 }
@@ -726,7 +732,14 @@ function findTask(id){
   return null;
 }
 function redraw(){lastHtml=null; render();}
+function stale(){return !S.fetched||Date.now()-S.fetched>CFG.refresh*3000;}
+function staleStop(){
+  if(!stale()){return false;}
+  toast(false,'Данные устарели. Жду связь с Todoist, попробуй через минуту'); redraw(); refresh();
+  return true;
+}
 function done(id){
+  if(staleStop()){return;}
   var t=findTask(id);
   if(!t){toast(false); redraw(); return;}
   api('POST','/tasks/'+encodeURIComponent(id)+'/close',null,function(e){
@@ -740,6 +753,7 @@ function done(id){
   });
 }
 function del(id){
+  if(staleStop()){return;}
   var t=findTask(id);
   if(!t){toast(false,'Не получилось удалить'); redraw(); return;}
   api('DELETE','/tasks/'+encodeURIComponent(id),null,function(e){
@@ -765,6 +779,19 @@ function undo(){
     redraw();
   });
 }
+function checkVersion(){
+  var x=new XMLHttpRequest();
+  try{
+    x.open('GET','index.html?v='+Date.now(),true);
+    x.timeout=15000;
+    x.onload=function(){
+      if(x.status!==200){return;}
+      var m=/var BUILD='([^']+)'/.exec(x.responseText||'');
+      if(m&&m[1]!==BUILD){newBuild=true;}
+    };
+    x.send(null);
+  }catch(e){}
+}
 function saveToken(){
   var inp=$('tok'), info=$('tokinfo'); if(!inp){return;}
   var v=inp.value.replace(/[^0-9a-zA-Z]/g,'').toLowerCase();
@@ -784,7 +811,7 @@ function saveToken(){
 }
 function logout(){
   lsDel(TOKEN_KEY);
-  S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,closed:{},gone:{}};
+  S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,busyAt:0,closed:{},gone:{}};
   closeCard(); redraw();
 }
 
@@ -888,8 +915,20 @@ render(); refresh();
 setInterval(tick,1000);
 setInterval(function(){refresh(); render();},CFG.refresh*1000);
 setInterval(function(){
+  if(row&&!timer){row=null;}             /* страховка: забытое удержание не должно замораживать экран */
+  if(newBuild&&!row&&!ovOpen()&&S.token&&Date.now()-(parseInt(lsGet('reloadAt'),10)||0)>600000){
+    lsSet('reloadAt',String(Date.now()));
+    window.location.replace(window.location.pathname+'?v='+Date.now());
+    return;
+  }
   if(Date.now()<hold){return;}
   if(idx!==0){show(0);}
 },1000);
+setInterval(checkVersion,300000);
+setTimeout(checkVersion,20000);
+/* вернулись в приложение или разбудили экран: сразу свежие задачи */
+function wake(){if(document.hidden){return;} refresh(); render(); checkVersion();}
+document.addEventListener('visibilitychange',wake,false);
+window.addEventListener('pageshow',wake,false);
 })();
 </script></body></html>
