@@ -177,6 +177,22 @@ input{-webkit-user-select:text;user-select:text;cursor:text}
 .btn2{margin-top:18px;text-align:center;padding:13px;border-radius:12px;border:1px solid #5a3030;
   color:#ff8f85;font-size:16px}
 .setup{background:rgba(10,12,14,.45)}
+
+/* вкладка "Все": длинный список с прокруткой */
+.page[data-all].on{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column}
+.page[data-all] .head{-webkit-flex:none;flex:none}
+.scroll{-webkit-flex:1;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:6px}
+.gh{padding:18px 0 8px 15px;font-size:13px;letter-spacing:2px;text-transform:uppercase;color:#c4c0b8;
+  border-bottom:1px solid rgba(255,255,255,.18)}
+.gh:first-child{padding-top:2px}
+.gh b{font-weight:500;margin-left:10px;color:#8a8e98}
+.gend{padding:18px 0 26px;text-align:center;font-size:14px;color:#7b7f89}
+.tab{font-size:15px}
+.swb{font-size:15px;padding:11px 2px}
+.swb b{margin-left:5px}
+.btn2.del{margin-top:10px}
+.btn2.sure{background:#5a1f1f;color:#fff;border-color:#ff6b5e;font-weight:600}
+#toast.plain #undo{display:none}
 </style></head><body>
 <div id="app"></div>
 <div id="toast"><span id="toastmsg"></span><b id="undo">Вернуть</b></div>
@@ -205,7 +221,7 @@ var WEEKDAYS=['понедельник','вторник','среда','четве
 var TOKEN_KEY='todoist_token';
 
 /* ============================ СОСТОЯНИЕ ============================ */
-var S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,closed:{}};
+var S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,closed:{},gone:{}};
 var hold=0, idx=0, timer=null, row=null, toastT=null, lastId=null, lastHtml=null, skip=false, lastTouch=0, t0=null;
 var mode=CFG.startMode, startedAt=Date.now();
 
@@ -287,6 +303,7 @@ function refresh(){
           id=String(tasks[i].id);
           /* только что закрытую задачу не показывать, даже если Todoist ещё не успел */
           if(S.closed[id]&&now-S.closed[id].at<60000){continue;}
+          if(S.gone[id]&&now-S.gone[id]<60000){continue;}
           keep.push(tasks[i]);
         }
         S.tasks=keep;
@@ -339,7 +356,6 @@ function buildView(){
     var t=S.tasks[i];
     if(t.checked||t.is_deleted||t.completed_at){continue;}
     var pname=proj[String(t.project_id)]||'';
-    if(inList(CFG.hideProjects,pname)){continue;}
     var due=parseDate(t.due&&t.due.date), deadline=parseDate(t.deadline&&t.deadline.date);
     var labels=[], people=[], waiting=false;
     for(j=0;j<(t.labels||[]).length;j++){
@@ -358,7 +374,7 @@ function buildView(){
       i:rows.length, id:String(t.id), title:title,
       client:client.replace(/^\s+|\s+$/g,''), action:action.replace(/^\s+|\s+$/g,''),
       people:people, prio:5-(parseInt(t.priority,10)||1), project:pname,
-      work:inList(CFG.workProjects,pname), desc:t.description||'',
+      work:inList(CFG.workProjects,pname), hidden:inList(CFG.hideProjects,pname), desc:t.description||'',
       section:sect[String(t.section_id)]||'', labels:labels, due:due, deadline:deadline,
       late:due?today-due.n:null, waiting:waiting
     });
@@ -371,8 +387,14 @@ function buildView(){
     if(na!==nb){return na-nb;}
     return a.i-b.i;
   }
+  function byDate(a,b){
+    var na=a.due?a.due.n:1e9, nb=b.due?b.due.n:1e9;
+    if(na!==nb){return na-nb;}
+    return a.prio-b.prio||a.i-b.i;
+  }
   function pick(list,fn){var o=[];for(var k=0;k<list.length;k++){if(fn(list[k])){o.push(list[k]);}}return o;}
-  function view(part,isWork){
+  function view(part,kind){
+    var isWork=kind==='work', isAll=kind==='all';
     var todays=pick(part,function(r){return r.late===0;});
     var overdue=pick(part,function(r){return r.late!==null&&r.late>0;}).sort(order);
     var hot=pick(part,function(r){return r.due&&r.late>=0;});
@@ -393,10 +415,34 @@ function buildView(){
         note:'Дела без даты. Не горят, но и сами не сделаются.',
         rows:pick(part,function(r){return !r.due;}).sort(function(a,b){return a.prio-b.prio||a.i-b.i;})});
     }
-    var nDone=null, doneList=[], k;
+    var k;
+    if(isAll){
+      var gKeys=[], gMap={}, gk, pn, allGroups=[], want=[], w;
+      for(k=0;k<part.length;k++){
+        pn=part[k].project==='Inbox'?'Входящие':(part[k].project||'Личное');
+        gk=part[k].section?(pn+' · '+part[k].section):pn;
+        if(!gMap[gk]){gMap[gk]=[];gKeys.push(gk);}
+        gMap[gk].push(part[k]);
+      }
+      /* порядок как в Todoist: проекты по порядку, внутри проекта его колонки по порядку */
+      for(k=0;k<S.projects.length;k++){
+        pn=S.projects[k].name==='Inbox'?'Входящие':(S.projects[k].name||'');
+        want.push(pn);
+        for(w=0;w<S.sections.length;w++){
+          if(String(S.sections[w].project_id)===String(S.projects[k].id)){want.push(pn+' · '+(S.sections[w].name||''));}
+        }
+      }
+      want=want.concat(gKeys);
+      for(k=0;k<want.length;k++){
+        if(gMap[want[k]]){allGroups.push({name:want[k],rows:gMap[want[k]].sort(byDate)});delete gMap[want[k]];}
+      }
+      pages=[{name:'Все задачи',rows:part.slice().sort(byDate),groups:allGroups,empty:'Открытых задач нет',
+        note:'Все открытые задачи Todoist по всем проектам и колонкам. Внутри группы сверху самые ранние сроки.'}];
+    }
+    var nDone=null, doneList=[];
     if(S.done){
       for(k=0;k<S.done.length;k++){
-        if((!!workIds[String(S.done[k].project_id)])===isWork){doneList.push(S.done[k].content||'');}
+        if(isAll||(!!workIds[String(S.done[k].project_id)])===isWork){doneList.push(S.done[k].content||'');}
       }
       nDone=doneList.length;
     }
@@ -420,8 +466,9 @@ function buildView(){
     return {pages:pages,oldest:oldest,nToday:todays.length,nLate:overdue.length,nMine:mine.length,
             doneToday:nDone,doneList:doneList,todays:todays,overdue:overdue,groups:groups,all:part};
   }
-  return {work:view(pick(rows,function(r){return r.work;}),true),
-          family:view(pick(rows,function(r){return !r.work;}),false)};
+  return {work:view(pick(rows,function(r){return r.work&&!r.hidden;}),'work'),
+          family:view(pick(rows,function(r){return !r.work&&!r.hidden;}),'family'),
+          all:view(rows,'all')};
 }
 
 /* ============================ HTML ============================ */
@@ -440,14 +487,14 @@ function md(text){
   t=t.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
   return t.replace(/\n/g,'<br>');
 }
-function rowHtml(r){
+function rowHtml(r,grouped){
   var days;
   if(r.late===null){days='<div class="d none">&mdash;</div>';}
   else if(r.late===0){days='<div class="d now">сегодня</div>';}
   else if(r.late<0){days='<div class="d none">'+(-r.late)+'<small>дн.</small></div>';}
   else{days='<div class="d '+(r.late>7?'hot':'warm')+'">'+r.late+'<small>дн.</small></div>';}
   var sub=(r.waiting&&r.people.length)?('ждём: '+r.people.join(', ')):(r.section||r.project);
-  if(sub===r.client){sub='';}
+  if(sub===r.client||(grouped&&!r.waiting)){sub='';}
   return '<div class="row p'+r.prio+'" data-id="'+esc(r.id)+'" data-card="t'+esc(r.id)+'"><i class="fill"></i>'+
     '<div class="c"><b>'+esc(r.client)+'</b><span>'+esc(sub)+'</span></div>'+
     '<div class="a">'+esc(r.action)+'</div>'+days+'</div>';
@@ -467,7 +514,8 @@ function taskCard(r){
   out='<div class="card" id="c-t'+esc(r.id)+'"><small>'+esc(place.join(' · '))+'</small><h2>'+esc(r.title)+'</h2>';
   for(i=0;i<kv.length;i++){out+='<div class="kv"><span>'+kv[i][0]+'</span><b>'+esc(kv[i][1])+'</b></div>';}
   out+=r.desc.replace(/\s/g,'')?('<div class="desc">'+md(r.desc)+'</div>'):'<div class="desc dim">Описания у задачи нет</div>';
-  return out+'<div class="btn" data-done="'+esc(r.id)+'">Отметить сделанной</div></div>';
+  return out+'<div class="btn" data-done="'+esc(r.id)+'">Отметить сделанной</div>'+
+    '<div class="btn2 del" data-del="'+esc(r.id)+'">Удалить задачу</div></div>';
 }
 function listCard(cid,title,note,rows,empty){
   var out='<div class="card" id="c-'+cid+'"><h2>'+esc(title)+'</h2>', i;
@@ -516,7 +564,8 @@ var STATIC_CARDS=
   '<div class="card" id="c-howto"><h2>Как пользоваться</h2>'+
   '<div class="kv"><span>Нажать</span><b>Открыть подробности. Нажимается всё: строки, цифры, часы, заголовки, пустое место.</b></div>'+
   '<div class="kv"><span>Зажать строку</span><b>Закрыть задачу в Todoist. Потом 7 секунд можно вернуть.</b></div>'+
-  '<div class="kv"><span>Работа / Семья</span><b>Переключает блок. Экран помнит выбор.</b></div>'+
+  '<div class="kv"><span>Удалить</span><b>Открой задачу, внизу кнопка «Удалить задачу», нажать два раза. Вернуть удалённое нельзя.</b></div>'+
+  '<div class="kv"><span>Работа / Семья / Все</span><b>Переключает блок. «Все» показывает все открытые задачи Todoist по всем проектам. Экран помнит выбор.</b></div>'+
   '<div class="kv"><span>Вкладки внизу</span><b>После нажатия минуту стоят на месте, потом экран возвращается на «Мой ход».</b></div>'+
   '<div class="kv"><span>Токен</span><b>Хранится только на этом устройстве, в памяти браузера. На сайте его нет.</b></div>'+
   '<div class="btn2" data-action="logout">Стереть токен с этого устройства</div></div>';
@@ -524,7 +573,7 @@ function summaryCard(key,title,v){
   var top=1, i, out;
   for(i=0;i<v.groups.length;i++){if(v.groups[i][1]>top){top=v.groups[i][1];}}
   out='<div class="card" id="c-s-'+key+'"><small>'+title+'</small><h2>'+
-    (key==='work'?'Где лежат задачи: этапы воронки':'Где лежат дела: проекты')+'</h2>'+
+    (key==='work'?'Где лежат задачи: этапы воронки':(key==='all'?'Где лежат задачи: все проекты':'Где лежат дела: проекты'))+'</h2>'+
     '<p class="dim">Все открытые задачи блока, со сроком и без: '+v.all.length+'</p>';
   for(i=0;i<v.groups.length;i++){
     out+='<div class="bar"><span>'+esc(v.groups[i][0])+'</span><u><i style="width:'+
@@ -536,12 +585,12 @@ function summaryCard(key,title,v){
 function heatColor(n){return n===0?'#5fd08a':(n<=7?'#ffb454':'#ff6b5e');}
 
 function fragment(){
-  var views=buildView(), now=new Date(), modes=[['work','Работа'],['family','Семья']];
+  var views=buildView(), now=new Date(), modes=[['work','Работа'],['family','Семья'],['all','Все']];
   var side='<div class="side"><div class="clock" id="clock" data-card="clock"></div>'+
     '<div class="date" data-card="clock"><b>'+WEEKDAYS[(now.getDay()+6)%7]+'</b>'+now.getDate()+' '+MONTHS[now.getMonth()]+'</div><div class="sw">';
   var mains='', cards=clockCard(now)+STATIC_CARDS, seen={}, a, i, k;
   for(a=0;a<modes.length;a++){
-    side+='<div class="swb" data-mode="'+modes[a][0]+'">'+modes[a][1]+'<b>'+views[modes[a][0]].nMine+'</b></div>';
+    side+='<div class="swb" data-mode="'+modes[a][0]+'">'+modes[a][1]+'<b>'+(modes[a][0]==='all'?views.all.all.length:views[modes[a][0]].nMine)+'</b></div>';
   }
   side+='</div>';
   for(a=0;a<modes.length;a++){
@@ -562,17 +611,25 @@ function fragment(){
     for(i=0;i<v.pages.length;i++){
       var p=v.pages[i], rows=p.rows, cid='l-'+key+'-'+i, body;
       if(!rows.length){body='<div class="empty" data-card="'+cid+'">'+p.empty+'</div>';}
+      else if(p.groups){
+        body='<div class="scroll" id="sc-'+key+'">';
+        for(var g=0;g<p.groups.length;g++){
+          body+='<div class="gh">'+esc(p.groups[g].name)+'<b>'+p.groups[g].rows.length+'</b></div>';
+          for(k=0;k<p.groups[g].rows.length;k++){body+=rowHtml(p.groups[g].rows[k],true);}
+        }
+        body+='<div class="gend">это все открытые задачи</div></div>';
+      }
       else{
         body=TABLE_HEAD;
         for(k=0;k<rows.length&&k<CFG.rows;k++){body+=rowHtml(rows[k]);}
         if(rows.length>CFG.rows){body+='<div class="more" data-card="'+cid+'">и ещё '+(rows.length-CFG.rows)+', нажми и увидишь все</div>';}
       }
-      pages+='<div class="page"><div class="head"><h1 data-card="'+cid+'">'+p.name+'</h1><em data-card="'+cid+'">'+rows.length+'</em>'+
-        '<span class="hint" data-card="howto">нажми: подробности · зажми: закрыть</span></div>'+body+'</div>';
+      pages+='<div class="page"'+(p.groups?' data-all="1"':'')+'><div class="head"><h1 data-card="'+cid+'">'+p.name+'</h1><em data-card="'+cid+'">'+rows.length+'</em>'+
+        '<span class="hint" data-card="howto">'+(p.groups?'листай · ':'')+'нажми: подробности · зажми: закрыть</span></div>'+body+'</div>';
       tabs+='<div class="tab">'+p.name+'<b>'+rows.length+'</b></div>';
       cards+=listCard(cid,title+': '+p.name.toLowerCase()+', '+rows.length,p.note,rows,p.empty);
     }
-    mains+='<div class="main" data-mode="'+key+'" style="--heat:'+heat+'">'+pages+'<div class="tabs">'+tabs+'</div></div>';
+    mains+='<div class="main" data-mode="'+key+'" style="--heat:'+heat+'">'+pages+(v.pages.length>1?'<div class="tabs">'+tabs+'</div>':'')+'</div>';
     cards+=summaryCard(key,title,v);
     cards+=listCard('n-'+key+'-today',title+': на сегодня','Задачи с сегодняшней датой.',v.todays,'На сегодня задач с датой нет');
     cards+=listCard('n-'+key+'-late',title+': просрочено','Дата прошла, задача открыта. Сверху самые важные.',v.overdue,'Просрочек нет');
@@ -615,8 +672,12 @@ function render(){
   }else{html=fragment();}
   if(html!==lastHtml){
     lastHtml=html;
+    var sc=document.querySelectorAll('.scroll'), keep={}, q;
+    for(q=0;q<sc.length;q++){keep[sc[q].id]=sc[q].scrollTop;}
     $('app').innerHTML=html;
     setMode(mode); show(idx); tick();
+    sc=document.querySelectorAll('.scroll');
+    for(q=0;q<sc.length;q++){if(keep[sc[q].id]){sc[q].scrollTop=keep[sc[q].id];}}
   }
 }
 
@@ -650,10 +711,10 @@ function openCard(name){
   hold=Date.now()+3600000; tick(); return true;
 }
 function closeCard(){$('ov').className=''; $('ovbody').innerHTML=''; hold=Date.now()+CFG.back*1000;}
-function toast(ok,text){
+function toast(ok,text,plain){
   var t=$('toast');
   $('toastmsg').innerHTML=text||(ok?'Закрыто в Todoist':'Не получилось закрыть');
-  t.className=ok?'on':'on bad';
+  t.className=(ok?'on':'on bad')+(plain?' plain':'');
   clearTimeout(toastT);
   toastT=setTimeout(function(){t.className='';},ok?7000:4000);
 }
@@ -676,6 +737,18 @@ function done(id){
     S.tasks=keep;
     if(S.done){S.done.push({id:id,project_id:t.project_id,content:t.content});}
     lastId=id; toast(true); redraw();
+  });
+}
+function del(id){
+  var t=findTask(id);
+  if(!t){toast(false,'Не получилось удалить'); redraw(); return;}
+  api('DELETE','/tasks/'+encodeURIComponent(id),null,function(e){
+    if(e){toast(false,'Не получилось удалить'); redraw(); return;}
+    S.gone[id]=Date.now();
+    var keep=[], i;
+    for(i=0;i<S.tasks.length;i++){if(String(S.tasks[i].id)!==id){keep.push(S.tasks[i]);}}
+    S.tasks=keep;
+    lastId=null; toast(true,'Удалено из Todoist',true); redraw();
   });
 }
 function undo(){
@@ -711,7 +784,7 @@ function saveToken(){
 }
 function logout(){
   lsDel(TOKEN_KEY);
-  S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,closed:{}};
+  S={token:'',projects:null,sections:null,structAt:0,tasks:null,done:null,error:null,fetched:0,busy:false,closed:{},gone:{}};
   closeCard(); redraw();
 }
 
@@ -729,6 +802,12 @@ function tap(el){
       if(act==='logout'){logout(); return;}
       dd=x.getAttribute('data-done');
       if(dd){closeCard(); done(dd); return;}
+      dd=x.getAttribute('data-del');
+      if(dd){
+        if(x.getAttribute('data-sure')){closeCard(); del(dd);}
+        else{x.setAttribute('data-sure','1'); x.className='btn2 del sure'; x.innerHTML='Точно удалить? Вернуть будет нельзя. Нажми ещё раз';}
+        return;
+      }
       if(has(x,'tab')){
         k=0; sib=x; while((sib=sib.previousSibling)){k++;}
         hold=Date.now()+CFG.back*1000; show(k); return;
@@ -768,6 +847,7 @@ function startHold(target){
 }
 document.addEventListener('touchstart',function(e){
   var t=e.touches[0]; skip=false;
+  hold=Date.now()+CFG.back*1000;
   t0={x:t.clientX,y:t.clientY,el:e.target,moved:false};
   startHold(e.target);
 },false);
@@ -812,5 +892,4 @@ setInterval(function(){
   if(idx!==0){show(0);}
 },1000);
 })();
-
 </script></body></html>
