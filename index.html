@@ -239,6 +239,14 @@ input{-webkit-user-select:text;user-select:text;cursor:text}
 .blocks .old p{font-size:14.5px;line-height:1.25;max-height:36px;-webkit-line-clamp:2;margin-top:4px}
 .blocks .old.none{border-left-color:#3a3f4a;opacity:.75}
 .blocks .old:not(.prio) small u{color:var(--heat)}
+.blocks .old{margin-top:9px;padding:10px 13px 11px}
+.blocks .old p{font-size:15.5px;max-height:39px}
+/* три блока приоритета делят свободное место поровну */
+.blocks{margin-top:12px;-webkit-flex:1;flex:1;min-height:0;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column}
+.blocks .old{-webkit-flex:1;flex:1;-webkit-flex-basis:0;flex-basis:0;min-height:0;overflow:hidden;margin-top:10px;padding:12px 14px}
+.blocks .old small{font-size:11px}
+.blocks .old small u{font-size:14px}
+.blocks .old p{font-size:16.5px;line-height:1.28;max-height:63px;-webkit-line-clamp:3;margin-top:7px}
 </style></head><body>
 <div id="app"></div>
 <div id="toast"><span id="toastmsg"></span><b id="undo">Вернуть</b></div>
@@ -272,7 +280,7 @@ var AIR=null;
 var MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 var WEEKDAYS=['понедельник','вторник','среда','четверг','пятница','суббота','воскресенье'];
 var TOKEN_KEY='todoist_token';
-var BUILD='258c351884';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
+var BUILD='030cd86bf9';         /* номер сборки: по нему страница узнаёт, что на сайте вышла новая версия */
 var newBuild=false;
 
 /* ============================ СОСТОЯНИЕ ============================ */
@@ -744,7 +752,7 @@ function fragment(){
       prioHtml+='<div class="old prio" style="border-left-color:'+(tp.late>7?'#ff6b5e':(tp.late>0?'#ffb454':'#5fd08a'))+'" data-card="t'+esc(tp.id)+'"><small>Приоритет · '+modes[a][1].toLowerCase()+
         '<u>P'+tp.prio+' · '+(tp.late>0?(tp.late+' дн.'):'сегодня')+'</u></small><p>'+esc(tp.title)+'</p></div>';
     }else{
-      prioHtml+='<div class="old prio none" data-card="prio-none"><small>Приоритет · '+modes[a][1].toLowerCase()+'<u>чисто</u></small></div>';
+      prioHtml+='<div class="old prio none" data-card="prio-none"><small>Приоритет · '+modes[a][1].toLowerCase()+'<u>чисто</u></small><p>Нет просроченных и нет задач на сегодня</p></div>';
     }
   }
   for(a=0;a<modes.length;a++){
@@ -756,11 +764,7 @@ function fragment(){
       side+='<div class="num" data-card="n-'+key+'-done"><i>'+v.doneToday+'</i><span>сделано сегодня</span></div>';
     }
     side+='</div>';
-    side+='<div class="blocks">'+prioHtml;
-    if(v.oldest){
-      side+='<div class="old" data-card="t'+esc(v.oldest.id)+'"><small>Долгожитель<u>'+daysText(v.oldest.late)+'</u></small><p>'+esc(v.oldest.title)+'</p></div>';
-    }
-    side+='</div>';
+    side+='<div class="blocks">'+prioHtml+'</div>';
     side+='</div>';
     var pages='', tabs='';
     for(i=0;i<v.pages.length;i++){
